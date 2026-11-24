@@ -3,6 +3,7 @@ import {
   PersistenceCreator,
   PersistenceCachePlugin,
   DataProtectionScope,
+  LibSecretPersistence,
 } from "@azure/msal-node-extensions";
 import * as path from "path";
 import * as os from "os";
@@ -10,6 +11,9 @@ import * as fs from "fs";
 import { execFile } from "child_process";
 import { Config } from "./config.js";
 import { scopesFor } from "./scopes.js";
+import { wrapLibSecretPersistence } from "./persistence-codec.js";
+
+type Persistence = Awaited<ReturnType<typeof PersistenceCreator.createPersistence>>;
 
 function profileSuffix(cfg: Config): string {
   return cfg.isCorporateProfile ? "" : `-${cfg.profile}`;
@@ -115,15 +119,19 @@ export class MSGraphAuth {
     );
   }
 
-  private async createPersistence() {
+  private async createPersistence(): Promise<Persistence> {
     const suffix = profileSuffix(this.cfg);
-    return PersistenceCreator.createPersistence({
+    const persistence = await PersistenceCreator.createPersistence({
       cachePath: getMsalCachePath(this.cfg),
       dataProtectionScope: DataProtectionScope.CurrentUser,
       serviceName: `microsoft-graph-mcp${suffix}`,
       accountName: `msal-token-cache${suffix}`,
       usePlaintextFileOnLinux: process.env.MSAL_USE_PLAINTEXT_CACHE === "true",
     });
+    return process.platform === "linux" &&
+      persistence instanceof LibSecretPersistence
+      ? wrapLibSecretPersistence(persistence)
+      : persistence;
   }
 
   /** Builds the MSAL public client with an encrypted persistent token cache. */
