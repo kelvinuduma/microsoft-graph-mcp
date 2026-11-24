@@ -34,7 +34,24 @@ test("outbound tools are hidden by default and shown when enabled", () => {
   assert.ok(!names(cfg()).includes("outlook_send_mail"));
   assert.ok(!names(cfg()).includes("teams_send_chat_message"));
   assert.ok(names(cfg()).includes("outlook_create_reply_draft"));
+  assert.ok(names(cfg()).includes("outlook_update_draft"));
   assert.ok(names(cfg({ enableOutbound: true })).includes("outlook_send_mail"));
+});
+
+test("third-party listing and search tools carry the untrusted marker", () => {
+  const byName = new Map(MS_GRAPH_TOOLS.map((t) => [t.name, t]));
+  for (const n of [
+    "outlook_list_attachments",
+    "onedrive_list_root",
+    "onedrive_list_folder",
+    "onedrive_search_files",
+    "sharepoint_list_sites",
+    "sharepoint_get_site_details",
+    "sharepoint_list_drive_items",
+    "sharepoint_search_files",
+  ]) {
+    assert.equal(byName.get(n)?.meta.untrusted, true, n);
+  }
 });
 
 test("consumer accounts do not see SharePoint or Teams tools", () => {

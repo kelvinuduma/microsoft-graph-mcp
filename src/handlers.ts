@@ -2,11 +2,12 @@ import * as fs from "fs";
 import * as path from "path";
 import { Client, ResponseType } from "@microsoft/microsoft-graph-client";
 import { Config } from "./config.js";
-import { MSGraphAuth } from "./auth.js";
+import type { MSGraphAuth } from "./auth.js";
 import { describeError, errorCode } from "./errors.js";
 import {
   PolicyError,
   assertGraphUrl,
+  assertHttpsUrl,
   clampTop,
   isSharedWithOthers,
   odataString,
@@ -86,6 +87,37 @@ function writeLocalFile(dest: string, data: Buffer, overwrite: boolean): void {
   fs.writeFileSync(dest, data, { flag: overwrite ? "w" : "wx" });
 }
 
+/** Projects a Teams chat message envelope down to fields useful for reasoning. */
+function tidyChatMessage(m: any): any {
+  if (!m || typeof m !== "object") return m;
+  const out: Record<string, any> = {
+    id: m.id,
+    createdDateTime: m.createdDateTime,
+    messageType: m.messageType,
+  };
+  if (m.lastModifiedDateTime) out.lastModifiedDateTime = m.lastModifiedDateTime;
+  if (m.importance && m.importance !== "normal") out.importance = m.importance;
+  if (m.from?.user) {
+    out.from = {
+      displayName: m.from.user.displayName,
+      id: m.from.user.id,
+    };
+  } else if (m.from) {
+    out.from = m.from;
+  }
+  if (m.body) out.body = m.body;
+  if (Array.isArray(m.attachments) && m.attachments.length) {
+    out.attachments = m.attachments.map((a: any) => ({
+      id: a.id,
+      name: a.name,
+      contentType: a.contentType,
+      contentUrl: a.contentUrl,
+    }));
+  }
+  if (m.webUrl) out.webUrl = m.webUrl;
+  return out;
+}
+
 export class GraphHandlers {
   constructor(
     private readonly client: Client,
@@ -131,17 +163,24 @@ export class GraphHandlers {
     this.assertSize(item.size, `'${item.name}'`);
     const url = item["@microsoft.graph.downloadUrl"];
     if (url) {
-      const resp = await fetch(url, {
+      const safeUrl = assertHttpsUrl(url, "downloadUrl");
+      const resp = await fetch(safeUrl, {
         signal: AbortSignal.timeout(HTTP_TIMEOUT_MS),
       });
       if (!resp.ok) throw new Error(`Download failed: HTTP ${resp.status}`);
-      return Buffer.from(await resp.arrayBuffer());
+      const cl = Number.parseInt(resp.headers.get("content-length") || "", 10);
+      if (Number.isFinite(cl)) this.assertSize(cl, `'${item.name}'`);
+      const buf = Buffer.from(await resp.arrayBuffer());
+      this.assertSize(buf.length, `'${item.name}'`);
+      return buf;
     }
     const data = await this.client
       .api(contentPath)
       .responseType(ResponseType.ARRAYBUFFER)
       .get();
-    return Buffer.from(data);
+    const buf = Buffer.from(data);
+    this.assertSize(buf.length, `'${item.name}'`);
+    return buf;
   }
 
   /** Uploads bytes to a drive folder; uses an upload session above 4 MB. */
@@ -319,6 +358,52 @@ export class GraphHandlers {
           to: draft.toRecipients,
           cc: draft.ccRecipients,
           webLink: draft.webLink,
+        };
+      }
+
+      case "outlook_update_draft": {
+        const id = seg(args.messageId, "messageId");
+        const existing = await this.client
+          .api(`/me/messages/${id}`)
+          .select("id,isDraft,subject")
+          .get();
+        if (!existing?.isDraft) {
+          throw new PolicyError(
+            "Only draft messages can be modified (this message is not a draft).",
+          );
+        }
+        const updates: Args = {};
+        if (args.subject !== undefined) updates.subject = String(args.subject);
+        if (args.body !== undefined) updates.body = body(args.body);
+        if (args.to !== undefined)
+          updates.toRecipients = recipients(args.to, "to", true);
+        if (args.cc !== undefined)
+          updates.ccRecipients = recipients(args.cc, "cc", false);
+        if (args.bcc !== undefined)
+          updates.bccRecipients = recipients(args.bcc, "bcc", false);
+        if (args.importance !== undefined) {
+          const imp = String(args.importance).toLowerCase();
+          if (!["low", "normal", "high"].includes(imp)) {
+            throw new PolicyError(
+              `Invalid importance '${args.importance}' (use low, normal, or high).`,
+            );
+          }
+          updates.importance = imp;
+        }
+        if (!Object.keys(updates).length) {
+          throw new PolicyError("Nothing to update.");
+        }
+        const updated = await this.client
+          .api(`/me/messages/${id}`)
+          .update(updates);
+        return {
+          status: "draft_updated",
+          id: updated?.id ?? args.messageId,
+          subject: updated?.subject ?? existing.subject,
+          to: updated?.toRecipients,
+          cc: updated?.ccRecipients,
+          bcc: updated?.bccRecipients,
+          webLink: updated?.webLink,
         };
       }
 
@@ -631,6 +716,7 @@ export class GraphHandlers {
           .api(
             `/sites?search=${encodeURIComponent(String(args.searchQuery || "*"))}`,
           )
+          .select("id,name,displayName,webUrl,lastModifiedDateTime,description")
           .get();
 
       case "sharepoint_get_site_details":
@@ -697,12 +783,17 @@ export class GraphHandlers {
           .select("id,topic,chatType,lastUpdatedDateTime,webUrl")
           .get();
 
-      case "teams_list_chat_messages":
-        return this.client
+      case "teams_list_chat_messages": {
+        const res = await this.client
           .api(`/chats/${seg(args.chatId, "chatId")}/messages`)
           .top(clampTop(args.top, 20, 50))
           .orderby("createdDateTime desc")
           .get();
+        if (Array.isArray(res?.value)) {
+          return { ...res, value: res.value.map(tidyChatMessage) };
+        }
+        return res;
+      }
 
       case "teams_send_chat_message": {
         this.requireOutbound("Sending a Teams message");
@@ -742,6 +833,16 @@ export class GraphHandlers {
       mail: me.mail || me.userPrincipalName,
     };
 
+    const granted = this.auth.tokenScopes;
+    if (granted) {
+      const grantedLower = new Set(granted.map((s) => s.toLowerCase()));
+      const missing = this.auth.grantedScopes.filter(
+        (s) => !grantedLower.has(s.toLowerCase()),
+      );
+      report.grantedScopes = granted;
+      report.missingRequestedScopes = missing;
+    }
+
     try {
       const inbox = await this.client
         .api("/me/mailFolders/inbox")
@@ -779,7 +880,9 @@ export class GraphHandlers {
     }
     report.verdict =
       report.mailbox.status === "ok"
-        ? "Healthy"
+        ? report.missingRequestedScopes?.length
+          ? `Healthy (missing requested scopes: ${report.missingRequestedScopes.join(", ")})`
+          : "Healthy"
         : report.licences?.exchangeOnlinePlanActive === false
           ? "Mailbox unavailable: no active Exchange Online licence on this account. Ask an administrator to reassign it."
           : "Mailbox unavailable: see mailbox.detail.";

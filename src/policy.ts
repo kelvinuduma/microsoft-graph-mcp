@@ -23,6 +23,7 @@ const SENSITIVE_SEGMENTS = [
   ".kube",
   ".docker",
   ".config",
+  ".agents",
   ".claude",
   ".claude-jcl",
   ".codex",
@@ -390,4 +391,36 @@ export function isSharedWithOthers(permissions: unknown): boolean {
 /** Escapes a value for use inside a single-quoted OData string literal. */
 export function odataString(value: unknown): string {
   return String(value ?? "").replace(/'/g, "''");
+}
+
+const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "::1", "[::1]", "0.0.0.0"]);
+
+/**
+ * Validates a pre-authenticated download URL returned by Graph: requires HTTPS,
+ * no embedded credentials, and a non-loopback host.
+ */
+export function assertHttpsUrl(value: unknown, label = "url"): string {
+  if (typeof value !== "string" || !value.trim()) {
+    throw new PolicyError(`${label} must be a non-empty URL string.`);
+  }
+  let u: URL;
+  try {
+    u = new URL(value);
+  } catch {
+    throw new PolicyError(`${label} is not a valid URL.`);
+  }
+  const host = u.hostname.toLowerCase();
+  if (
+    u.protocol !== "https:" ||
+    u.username ||
+    u.password ||
+    LOOPBACK_HOSTS.has(host) ||
+    host.startsWith("127.") ||
+    host.endsWith(".localhost")
+  ) {
+    throw new PolicyError(
+      `${label} must be a plain https:// URL on a remote host.`,
+    );
+  }
+  return u.toString();
 }

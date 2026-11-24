@@ -7,6 +7,7 @@ import { Config } from "./config.js";
 import {
   PolicyError,
   assertGraphUrl,
+  assertHttpsUrl,
   clampTop,
   isSharedWithOthers,
   odataString,
@@ -60,6 +61,11 @@ test("write: rejects protected folders and credential-like names", () => {
   assert.throws(
     () =>
       resolveWritePath(path.join(allowed, ".ssh", "authorized_keys"), cfg()),
+    /protected location/,
+  );
+  assert.throws(
+    () =>
+      resolveWritePath(path.join(allowed, ".agents", "skills", "x.md"), cfg()),
     /protected location/,
   );
   assert.throws(
@@ -272,4 +278,21 @@ test("clampTop and odataString", () => {
   assert.equal(clampTop(500, 10, 50), 50);
   assert.equal(clampTop(-3, 10, 50), 1);
   assert.equal(odataString("O'Brien"), "O''Brien");
+});
+
+test("assertHttpsUrl: allows remote HTTPS download URLs and blocks HTTP, creds, loopback", () => {
+  const ok = "https://contoso.sharepoint.com/_layouts/15/download.aspx?UniqueId=1";
+  assert.equal(assertHttpsUrl(ok, "downloadUrl"), ok);
+  for (const bad of [
+    "http://contoso.sharepoint.com/file.pdf",
+    "https://user:pass@contoso.sharepoint.com/file.pdf",
+    "https://localhost/file.pdf",
+    "https://127.0.0.1/file.pdf",
+    "https://[::1]/file.pdf",
+    "https://sub.localhost/file.pdf",
+    "file:///etc/passwd",
+    "",
+  ]) {
+    assert.throws(() => assertHttpsUrl(bad, "downloadUrl"), PolicyError, bad);
+  }
 });

@@ -24,3 +24,26 @@ export function scopesFor(cfg: Config): string[] {
   if (cfg.enableOutbound) scopes.push("Mail.Send");
   return scopes;
 }
+
+/**
+ * Extracts the granted delegated scopes (`scp` claim) from a JWT access token
+ * without logging or returning the token itself. Returns null for opaque or
+ * malformed tokens (e.g. some personal Microsoft consumer tokens).
+ */
+export function decodeJwtScopes(token: string): string[] | null {
+  if (typeof token !== "string") return null;
+  const parts = token.split(".");
+  if (parts.length !== 3 || !parts[1]) return null;
+  try {
+    const payload = JSON.parse(
+      Buffer.from(parts[1], "base64url").toString("utf8"),
+    );
+    if (typeof payload?.scp !== "string") return null;
+    return payload.scp
+      .split(/\s+/)
+      .map((s: string) => s.trim())
+      .filter(Boolean);
+  } catch {
+    return null;
+  }
+}

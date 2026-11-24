@@ -8,10 +8,43 @@ import {
 import * as path from "path";
 import * as os from "os";
 import * as fs from "fs";
-import { execFile } from "child_process";
+import { execFile, spawn } from "child_process";
 import { Config } from "./config.js";
-import { scopesFor } from "./scopes.js";
+import { decodeJwtScopes, scopesFor } from "./scopes.js";
 import { wrapLibSecretPersistence } from "./persistence-codec.js";
+
+function copyLinuxClipboard(text: string): void {
+  const attempts: Array<[string, string[]]> = process.env.WAYLAND_DISPLAY
+    ? [
+        ["wl-copy", []],
+        ["xclip", ["-selection", "clipboard"]],
+        ["xsel", ["--clipboard", "--input"]],
+      ]
+    : [
+        ["xclip", ["-selection", "clipboard"]],
+        ["xsel", ["--clipboard", "--input"]],
+        ["wl-copy", []],
+      ];
+
+  const tryNext = (index: number): void => {
+    if (index >= attempts.length) return;
+    const [cmd, args] = attempts[index];
+    try {
+      const child = spawn(cmd, args, {
+        stdio: ["pipe", "ignore", "ignore"],
+        detached: true,
+      });
+      child.once("error", () => tryNext(index + 1));
+      child.stdin?.once("error", () => undefined);
+      child.stdin?.end(text);
+      child.unref();
+    } catch {
+      tryNext(index + 1);
+    }
+  };
+
+  tryNext(0);
+}
 
 type Persistence = Awaited<ReturnType<typeof PersistenceCreator.createPersistence>>;
 
@@ -67,6 +100,7 @@ function assistDeviceLogin(info: DeviceCodeInfo): void {
       }
       execFile("open", [url], quiet);
     } else {
+      if (info.userCode) copyLinuxClipboard(info.userCode);
       execFile("xdg-open", [url], quiet);
     }
   } catch {
@@ -78,6 +112,7 @@ export class MSGraphAuth {
   private clientApp: msal.PublicClientApplication | null = null;
   private account: msal.AccountInfo | null = null;
   private scopes: string[];
+  private lastTokenScopes: string[] | null = null;
   private pendingDeviceFlow: Promise<void> | null = null;
   private pendingMessage = "";
 
@@ -87,6 +122,11 @@ export class MSGraphAuth {
 
   public get grantedScopes(): string[] {
     return [...this.scopes];
+  }
+
+  /** Scopes actually present in the most recently acquired JWT (`scp` claim). */
+  public get tokenScopes(): string[] | null {
+    return this.lastTokenScopes ? [...this.lastTokenScopes] : null;
   }
 
   public get username(): string | null {
@@ -114,6 +154,7 @@ export class MSGraphAuth {
       console.error(`[Auth] Could not delete token cache file: ${e.message}`);
     }
     this.account = null;
+    this.lastTokenScopes = null;
     console.error(
       `[Auth] Cleared token cache for profile '${this.cfg.profile}'.`,
     );
@@ -183,7 +224,11 @@ export class MSGraphAuth {
         account: this.account,
         scopes: this.scopes,
       });
-      return result?.accessToken || null;
+      if (result?.accessToken) {
+        this.lastTokenScopes = decodeJwtScopes(result.accessToken);
+        return result.accessToken;
+      }
+      return null;
     } catch (error: any) {
       const msg = String(error?.message || error);
       if (
@@ -225,6 +270,7 @@ export class MSGraphAuth {
         const result = await this.startDeviceFlow(() => undefined);
         if (!result?.accessToken) throw new Error("No access token returned.");
         this.account = result.account;
+        this.lastTokenScopes = decodeJwtScopes(result.accessToken);
         return result.accessToken;
       } catch (err: any) {
         const msg = String(err?.message || err);
@@ -254,6 +300,9 @@ export class MSGraphAuth {
       this.pendingDeviceFlow = this.startDeviceFlow(() => announce())
         .then((result) => {
           if (result?.account) this.account = result.account;
+          if (result?.accessToken) {
+            this.lastTokenScopes = decodeJwtScopes(result.accessToken);
+          }
           console.error("[Auth] Sign-in completed.");
         })
         .catch((err) => {
