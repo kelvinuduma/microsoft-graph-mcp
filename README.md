@@ -6,7 +6,7 @@ It runs locally over stdio, signs in with the device-code flow, keeps tokens enc
 
 ## Highlights
 
-- **30 tools** across mail, calendar, OneDrive, SharePoint, Teams and diagnostics (28 shown by default, 21 for personal accounts).
+- **31 tools** across mail, calendar, OneDrive, SharePoint, Teams and diagnostics (29 shown by default, 22 for personal accounts).
 - **Outbound actions off by default.** Sending mail, posting to Teams, and creating, changing or cancelling meetings with attendees need `GRAPH_MCP_ENABLE_OUTBOUND=true`. Without it the model creates drafts you review and send, and the `Mail.Send` scope is not requested.
 - **Local file guardrails.** Downloads go to `~/Downloads/graph-mcp` by default, and attachments come only from allowed folders. Alternate data streams, device names and trailing-dot tricks are rejected. Credential files, key stores, shell profiles, startup folders, agent configs and this server's own token cache are always refused. No silent overwrites. Executables are blocked unless allowed.
 - **Request hardening.** Every ID from the model is URL-encoded. Pagination links must be a genuine next page of the same resource on `graph.microsoft.com`, so the token can't be sent elsewhere and a "next page" can't become a different query. Transfers have size limits and timeouts.
@@ -20,7 +20,7 @@ It runs locally over stdio, signs in with the device-code flow, keeps tokens enc
 | Area        | Tools                                                                                                                                                                                                                                                                             |
 | ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Diagnostics | `graph_health_check`                                                                                                                                                                                                                                                              |
-| Mail        | `outlook_list_messages`, `outlook_get_message`, `outlook_search_messages`, `outlook_create_draft`, `outlook_create_reply_draft`, `outlook_list_attachments`, `outlook_download_attachment`, `outlook_add_attachment`, `outlook_file_attachment_to_onedrive`, `outlook_send_mail`¹ |
+| Mail        | `outlook_list_messages`, `outlook_get_message`, `outlook_search_messages`, `outlook_create_draft`, `outlook_create_reply_draft`, `outlook_update_draft`, `outlook_list_attachments`, `outlook_download_attachment`, `outlook_add_attachment`, `outlook_file_attachment_to_onedrive`, `outlook_send_mail`¹ |
 | Calendar    | `calendar_list_events`, `calendar_get_event`, `calendar_create_event`², `calendar_update_event`², `calendar_delete_event`²                                                                                                                                                        |
 | OneDrive    | `onedrive_list_root`, `onedrive_list_folder`, `onedrive_search_files`, `onedrive_download_file`, `onedrive_upload_file`, `onedrive_create_folder`                                                                                                                                 |
 | SharePoint³ | `sharepoint_list_sites`, `sharepoint_get_site_details`, `sharepoint_list_drive_items`, `sharepoint_download_file`, `sharepoint_search_files`                                                                                                                                      |
@@ -126,8 +126,8 @@ Settings come from the client's `env` block first, then `.env.<profile>`, then `
 | `MICROSOFT_PROFILE`                 | `corporate` | Profile name; selects the token cache and `.env.<profile>`       |
 | `TOOL_PREFIX`                       | (none)      | Prefix for tool names when running several profiles              |
 | `GRAPH_MCP_ENABLE_OUTBOUND`         | `false`     | Enable tools that notify other people                            |
-| `GRAPH_MCP_WRITE_DIRS`              | home + temp | Allowed download folders (`;` on Windows, `:` elsewhere)         |
-| `GRAPH_MCP_READ_DIRS`               | home        | Allowed attachment source folders                                |
+| `GRAPH_MCP_WRITE_DIRS`              | `~/Downloads/graph-mcp`           | Allowed download folders (`;` on Windows, `:` elsewhere)         |
+| `GRAPH_MCP_READ_DIRS`               | `Documents`, `Downloads`, `Desktop` | Allowed attachment source folders                                |
 | `GRAPH_MCP_DENY_PATHS`              | (none)      | Extra path fragments to refuse for reads and writes              |
 | `GRAPH_MCP_ALLOW_EXECUTABLE_WRITES` | `false`     | Allow saving `.exe`, `.ps1`, `.js` and similar files             |
 | `GRAPH_MCP_MAX_TRANSFER_MB`         | `150`       | Largest download, attachment or filing                           |

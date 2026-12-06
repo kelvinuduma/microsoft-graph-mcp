@@ -152,6 +152,32 @@ export const MS_GRAPH_TOOLS: ToolDef[] = [
     meta: {},
   },
   {
+    name: "outlook_update_draft",
+    description:
+      "Update an existing draft in place (recipients, subject, body, or importance). Only drafts can be modified; nothing is sent.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        messageId: str("Draft message ID"),
+        to: emails("Replace To recipient addresses"),
+        cc: emails("Replace Cc recipient addresses (pass [] to clear)"),
+        bcc: emails("Replace Bcc recipient addresses (pass [] to clear)"),
+        subject: str("New subject line"),
+        body: str(
+          "New body; HTML is detected automatically, otherwise plain text",
+        ),
+        importance: {
+          type: "string",
+          enum: ["low", "normal", "high"],
+          description: "Importance",
+        },
+      },
+      required: ["messageId"],
+    },
+    annotations: { title: "Update draft", ...WRITE },
+    meta: {},
+  },
+  {
     name: "outlook_send_mail",
     description:
       "Send an email immediately. Only available when outbound tools are enabled. Confirm recipients and content with the user first.",
@@ -189,7 +215,7 @@ export const MS_GRAPH_TOOLS: ToolDef[] = [
       required: ["messageId"],
     },
     annotations: { title: "List attachments", ...READ },
-    meta: {},
+    meta: { untrusted: true },
   },
   {
     name: "outlook_download_attachment",
@@ -344,7 +370,7 @@ export const MS_GRAPH_TOOLS: ToolDef[] = [
       properties: { top: num("Max items (default 50, max 200)"), nextLink },
     },
     annotations: { title: "List OneDrive root", ...READ },
-    meta: {},
+    meta: { untrusted: true },
   },
   {
     name: "onedrive_list_folder",
@@ -359,7 +385,7 @@ export const MS_GRAPH_TOOLS: ToolDef[] = [
       required: ["folderId"],
     },
     annotations: { title: "List OneDrive folder", ...READ },
-    meta: {},
+    meta: { untrusted: true },
   },
   {
     name: "onedrive_search_files",
@@ -373,7 +399,7 @@ export const MS_GRAPH_TOOLS: ToolDef[] = [
       required: ["query"],
     },
     annotations: { title: "Search OneDrive", ...READ },
-    meta: {},
+    meta: { untrusted: true },
   },
   {
     name: "onedrive_download_file",
@@ -432,7 +458,7 @@ export const MS_GRAPH_TOOLS: ToolDef[] = [
       properties: { searchQuery: str("Optional search text (default: all)") },
     },
     annotations: { title: "List SharePoint sites", ...READ },
-    meta: { orgOnly: true },
+    meta: { orgOnly: true, untrusted: true },
   },
   {
     name: "sharepoint_get_site_details",
@@ -443,7 +469,7 @@ export const MS_GRAPH_TOOLS: ToolDef[] = [
       required: ["siteId"],
     },
     annotations: { title: "Get SharePoint site libraries", ...READ },
-    meta: { orgOnly: true },
+    meta: { orgOnly: true, untrusted: true },
   },
   {
     name: "sharepoint_list_drive_items",
@@ -460,7 +486,7 @@ export const MS_GRAPH_TOOLS: ToolDef[] = [
       required: ["siteId", "driveId"],
     },
     annotations: { title: "List SharePoint items", ...READ },
-    meta: { orgOnly: true },
+    meta: { orgOnly: true, untrusted: true },
   },
   {
     name: "sharepoint_download_file",
@@ -497,7 +523,7 @@ export const MS_GRAPH_TOOLS: ToolDef[] = [
       required: ["siteId", "query"],
     },
     annotations: { title: "Search SharePoint", ...READ },
-    meta: { orgOnly: true },
+    meta: { orgOnly: true, untrusted: true },
   },
 
   // --- TEAMS ---
